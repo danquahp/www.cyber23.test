@@ -1,0 +1,79 @@
+
+version: "3.8"
+
+services:
+  dbserver:
+    build:
+      context: ./dbserver
+    image: "${SID}/${NAME_DB}_i"
+    container_name: "${SID}_${NAME_DB}_c"
+    hostname: "${DB_HOSTNAME}"
+    privileged: true
+
+    environment:
+      # MariaDB entrypoint variables
+      MARIADB_ROOT_PASSWORD: "${MARIADB_ROOT_PASSWORD}"
+      MARIADB_DATABASE: "${MARIADB_DATABASE}"
+      # App user is created via SQL init or manually; not via MARIADB_USER here
+
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin --protocol=TCP ping -h 127.0.0.1 -p${MARIADB_ROOT_PASSWORD} --silent || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      db_net:
+        ipv4_address: "${DBSERVER_IP}"
+
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./dbserver/sqlconfig:/docker-entrypoint-initdb.d:ro
+
+    # Optional host port exposure
+    # ports:
+    #   - "3306:3306"
+
+  webserver:
+    build:
+      context: ./webserver
+    image: "${SID}/${NAME_WEB}_i"
+    container_name: "${SID}_${NAME_WEB}_c"
+    hostname: "${WEB_HOSTNAME}"
+
+    depends_on:
+      dbserver:
+        condition: service_healthy
+
+    # Pass DB creds & app runtime from the single root .env
+    environment:
+      MYSQL_HOST: "dbserver"                   # Use Compose service name for internal DNS
+      MYSQL_DATABASE: "${MARIADB_DATABASE}"
+      MYSQL_USER: "${APP_DB_USER}"
+      MYSQL_PASSWORD: "${APP_DB_PASSWORD}"
+      APP_ENV: "${APP_ENV}"
+      APP_DEBUG: "${APP_DEBUG}"
+      APP_NAME: "${APP_NAME}"
+      VIRTUAL_HOST: "${VIRTUAL_HOST}"
+
+    networks:
+      db_net:
+        ipv4_address: "${WEBSERVER_IP}"
+
+    extra_hosts:
+      - "${DB_HOSTNAME}:${DBSERVER_IP}"        # Optional convenience mapping
+
+    ports:
+      - "80:80"
+
+networks:
+  db_net:
+    name: "${NETWORK_NAME}"
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: "${SUBNET_CIDR}"
+
+volumes:
+  mysql_data:
